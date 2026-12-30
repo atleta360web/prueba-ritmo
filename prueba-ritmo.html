@@ -16,9 +16,17 @@ h1{font-size:20px}small{color:#aaa}#pace{font-size:72px;text-align:center;margin
 <div id="summary"></div>
 <button id="go">Iniciar</button>
 <label><input type="checkbox" id="sim"> Simular sin salir</label>
+<button id="showlog">Ver registro</button><button id="copylog">Copiar registro</button>
+<pre id="log" hidden style="white-space:pre-wrap;font-size:12px"></pre>
 <script>
 const plan=[["Calentamiento",10,"",""],["Carrera",20,"6:00","6:20"],["Enfriamiento",5,"",""]];
 const $=id=>document.getElementById(id);
+let logs=[];try{logs=JSON.parse(localStorage.getItem("registro"))||[]}catch(e){}
+function log(m){logs.push(new Date().toLocaleTimeString("es-ES")+" "+m);logs=logs.slice(-1500);try{localStorage.setItem("registro",JSON.stringify(logs))}catch(e){}}
+const state=()=>run?"fase "+(run.i+1)+", "+(run.dist/1000).toFixed(2)+" km en la fase, "+(run.total/1000).toFixed(2)+" km total":"sin sesión";
+log("Página cargada");
+$("showlog").onclick=()=>{$("log").textContent=logs.join("\n");$("log").hidden=!$("log").hidden};
+$("copylog").onclick=async()=>{try{await navigator.clipboard.writeText(logs.join("\n"));$("copylog").textContent="Copiado"}catch(e){$("log").textContent=logs.join("\n");$("log").hidden=false}};
 plan.forEach(p=>{const d=document.createElement("div");d.className="s";
  p.forEach((v,k)=>{const i=document.createElement("input");i.value=v;d.appendChild(i);if(k==1){const u=document.createElement("select");u.innerHTML="<option>min</option><option>km</option>";d.appendChild(u)}});$("steps").appendChild(d)});
 const bike=()=>$("sport").value=="bike";
@@ -27,10 +35,14 @@ $("sport").onchange=()=>{[...$("steps").children].forEach((d,i)=>{const e=d.quer
 const kmh=t=>{const v=parseFloat(t.replace(",","."));return v>0?v:null};
 const sec=t=>{const m=/^(\d+):([0-5]\d)$/.exec(t.trim());return m?+m[1]*60+ +m[2]:null};
 const fmt=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
-function say(t){$("info").dataset.last=t;if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang="es-ES";speechSynthesis.cancel();speechSynthesis.speak(u)}}
+function say(t){log("Voz: "+t);$("info").dataset.last=t;if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang="es-ES";speechSynthesis.cancel();speechSynthesis.speak(u)}}
 function meters(a,b){const r=Math.PI/180,x=(b.lon-a.lon)*r*Math.cos((a.lat+b.lat)*r/2),y=(b.lat-a.lat)*r;return Math.hypot(x,y)*6371000}
 let run=null;
-function addPoint(lat,lon,acc){if(!run||acc>25)return;const t=Date.now();run.pts.push({t,lat,lon});
+function addPoint(lat,lon,acc){if(!run)return;
+ if(acc>25){if(!run.bad){run.bad=true;log("GPS impreciso ("+Math.round(acc)+" m), puntos descartados")}return}
+ const t=Date.now();
+ if(!run.fix)log("GPS: primera señal ("+Math.round(acc)+" m)");else if(run.bad||t-run.fix>15000)log("GPS recuperado tras "+Math.round((t-run.fix)/1000)+" s");
+ run.bad=false;run.fix=t;run.pts.push({t,lat,lon});
  const q={lat,lon};if(!run.ref)run.ref=q;else{const m=meters(run.ref,q);if(m>=10){run.dist+=m;run.total+=m;run.ref=q;if(run.total>=(run.splits.length+1)*1000){run.splits.push((t-run.mark)/1000);run.mark=t}}}
  while(run.pts.length&&t-run.pts[0].t>20000)run.pts.shift()}
 function pace(){const p=run.pts;if(p.length<3)return null;const last=p[p.length-1];
@@ -46,21 +58,22 @@ function closePhase(){const s=run.steps[run.i],t=(Date.now()-run.start)/1000,km=
 function enter(i,prefix=""){const s=run.steps[i];run.i=i;run.start=Date.now();run.warn=Date.now();run.dist=0;
  if(!s)return say(prefix+"Entrenamiento completado. Lo que hagas de más queda como extra. Pulsa detener para terminar");
  let t=s.name+", "+s.n+(s.km?" kilómetro":" minuto")+(s.n==1?"":"s");if(s.fast&&s.slow)t+=run.bike?". Velocidad entre "+s.a+" y "+s.b+" kilómetros por hora":". Ritmo entre "+fmt(s.fast)+" y "+fmt(s.slow);say(prefix+t)}
-function tick(){if(!run)return;const s=run.steps[run.i]||{extra:true},el=(Date.now()-run.start)/1000;
+function tick(){if(!run)return;
+ if(Date.now()-run.beat>=60000){run.beat=Date.now();log("Estado: "+state())}const s=run.steps[run.i]||{extra:true},el=(Date.now()-run.start)/1000;
  if(run.sim){const a=run.pts.at(-1)||{lat:0,lon:0};addPoint(a.lat+(1000/run.simPace)/111195,0,5)}
  if(!s.extra&&(s.km?run.dist>=s.n*1000:el>=s.n*60)){const done=closePhase();$("summary").innerHTML=summary();return enter(run.i+1,done)}
  const p=pace();$("pace").innerHTML=p?(run.bike?(3600/p).toFixed(1)+" <small>km/h</small>":fmt(p)):"--:--";
  $("info").textContent=s.extra?"Extra · +"+(run.dist/1000).toFixed(2)+" km":s.name+" · quedan "+(s.km?(Math.max(0,s.n*1000-run.dist)/1000).toFixed(2)+" km":fmt(s.n*60-el))+(p?"":" · buscando señal o detenido");
  if(p&&s.fast&&s.slow&&Date.now()-run.warn>=25000){
   if(p>s.slow+5){say("Más rápido");run.warn=Date.now()}else if(p<s.fast-5){say("Más lento");run.warn=Date.now()}}}
-async function lock(){try{await navigator.wakeLock.request("screen")}catch(e){}}
-document.addEventListener("visibilitychange",()=>{if(run&&!document.hidden)lock()});
+async function lock(){try{const w=await navigator.wakeLock.request("screen");log("Pantalla: bloqueo de apagado activo");w.addEventListener("release",()=>log("Pantalla: bloqueo de apagado liberado"))}catch(e){log("Pantalla: no se pudo evitar el apagado")}}
+document.addEventListener("visibilitychange",()=>{if(run)log(document.hidden?"Página oculta (pantalla apagada u otra app)":"Página visible");if(run&&!document.hidden)lock()});
 function summary(){const km=run.total/1000,t=(Date.now()-run.t0)/1000,name=run.bike?"Velocidad":"Ritmo";
  let h="<h1>Resumen</h1>";if(km>=0.05)h+="<p>"+km.toFixed(2)+" km en "+fmt(t)+"<br>"+name+" promedio: "+value(t/km)+"</p>";
  h+=run.done.map(f=>{const s=f.s,goal=s&&s.fast&&s.slow?(run.bike?s.a+"–"+s.b+" km/h":fmt(s.fast)+"–"+fmt(s.slow)+" /km"):"libre";
   return"<p><b>"+(s?s.name:"Extra")+"</b><br>"+(s?"Plan: "+s.n+(s.km?" km":" min")+" · objetivo "+goal+"<br>":"")+"Hecho: "+f.km.toFixed(2)+" km en "+fmt(f.t)+(f.p?" · "+value(f.p):"")+(f.res?"<br>"+f.res[0].toUpperCase()+f.res.slice(1):"")+"</p>"}).join("");
  return h+run.splits.map((x,i)=>"<div>Km "+(i+1)+": "+value(x)+"</div>").join("")}
-function stop(){if(!run)return;if(run.steps[run.i]||run.dist>=20)closePhase();$("summary").innerHTML=summary();clearInterval(run.timer);if(run.watch!=null)navigator.geolocation.clearWatch(run.watch);run=null;$("go").textContent="Iniciar";$("info").textContent="Detenido"}
+function stop(){if(!run)return;log("Sesión detenida: "+state());if(run.steps[run.i]||run.dist>=20)closePhase();$("summary").innerHTML=summary();clearInterval(run.timer);if(run.watch!=null)navigator.geolocation.clearWatch(run.watch);run=null;$("go").textContent="Iniciar";$("info").textContent="Detenido"}
 $("go").onclick=()=>{if(run)return stop();
  const isBike=bike();
  const steps=[...document.querySelectorAll(".s")].map(d=>{const [n,m,u,a,b]=[...d.children].map(i=>i.value),x=kmh(a),y=kmh(b);
@@ -69,6 +82,7 @@ $("go").onclick=()=>{if(run)return stop();
  run={steps,pts:[],sim,watch:null,bike:isBike,simPace:{run:420,walk:660,bike:180}[$("sport").value],done:[],dist:0,total:0,splits:[],t0:Date.now(),mark:Date.now()};
  $("summary").innerHTML="";
  if(!sim)run.watch=navigator.geolocation.watchPosition(g=>addPoint(g.coords.latitude,g.coords.longitude,g.coords.accuracy),
-  e=>{stop();$("info").textContent="Sin acceso al GPS: "+e.message},{enableHighAccuracy:true,maximumAge:0});
+  e=>{log("Error de GPS "+e.code+": "+e.message);stop();$("info").textContent="Sin acceso al GPS: "+e.message},{enableHighAccuracy:true,maximumAge:0});
+ run.beat=Date.now();log("Sesión iniciada: "+$("sport").value+(sim?" (simulación)":"")+", "+steps.map(s=>s.name+" "+s.n+(s.km?" km":" min")).join(", "));
  lock();$("go").textContent="Detener";run.timer=setInterval(tick,1000);enter(0)};
 </script></body></html>
