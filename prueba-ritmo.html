@@ -3,49 +3,62 @@
 <title>Prueba de avisos de ritmo</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:0 auto;max-width:480px;padding:16px;background:#111;color:#eee}
-input,button{font-size:16px;padding:8px;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
-.s{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:6px;margin-bottom:6px}.s input{min-width:0}
+input,select,button{font-size:16px;padding:8px;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
+.s{display:grid;grid-template-columns:2fr 1fr 1.1fr 1fr 1fr;gap:6px;margin-bottom:6px}.s input,.s select{min-width:0;padding:8px 4px}
 h1{font-size:20px}small{color:#aaa}#pace{font-size:72px;text-align:center;margin:12px 0 0}
-#info{text-align:center;font-size:18px}button{width:100%;margin-top:8px}
+#pace small{font-size:24px}#info{text-align:center;font-size:18px}button{width:100%;margin-top:8px}
 </style></head><body>
 <h1>Prueba de avisos de ritmo</h1>
-<small>Bloque · minutos · ritmo más rápido · ritmo más lento (min:seg por km). Vacío = libre. Deja la pantalla encendida.</small>
+<p>Deporte: <select id="sport"><option value="run">Correr</option><option value="bike">Bici</option></select></p>
+<small id="help"></small>
 <div id="steps"></div>
 <div id="pace">--:--</div><div id="info">Listo</div>
+<div id="summary"></div>
 <button id="go">Iniciar</button>
-<label><input type="checkbox" id="sim"> Simular sin salir (ritmo 7:00)</label>
+<label><input type="checkbox" id="sim"> Simular sin salir</label>
 <script>
 const plan=[["Calentamiento",10,"",""],["Carrera",20,"6:00","6:20"],["Enfriamiento",5,"",""]];
 const $=id=>document.getElementById(id);
 plan.forEach(p=>{const d=document.createElement("div");d.className="s";
- p.forEach(v=>{const i=document.createElement("input");i.value=v;d.appendChild(i)});$("steps").appendChild(d)});
+ p.forEach((v,k)=>{const i=document.createElement("input");i.value=v;d.appendChild(i);if(k==1){const u=document.createElement("select");u.innerHTML="<option>min</option><option>km</option>";d.appendChild(u)}});$("steps").appendChild(d)});
+const bike=()=>$("sport").value=="bike";
+function help(){$("help").textContent="Bloque · cantidad · min o km · "+(bike()?"velocidad mínima · velocidad máxima (km/h)":"ritmo más rápido · ritmo más lento (min:seg por km)")+". Vacío = libre. Deja la pantalla encendida."}
+$("sport").onchange=()=>{[...$("steps").children].forEach((d,i)=>{const e=d.querySelectorAll("input");e[2].value=i==1?(bike()?"20":"6:00"):"";e[3].value=i==1?(bike()?"25":"6:20"):"";if(i==1)e[0].value=bike()?"Rodaje":"Carrera"});help()};help();
+const kmh=t=>{const v=parseFloat(t.replace(",","."));return v>0?v:null};
 const sec=t=>{const m=/^(\d+):([0-5]\d)$/.exec(t.trim());return m?+m[1]*60+ +m[2]:null};
 const fmt=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
 function say(t){$("info").dataset.last=t;if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang="es-ES";speechSynthesis.cancel();speechSynthesis.speak(u)}}
 function meters(a,b){const r=Math.PI/180,x=(b.lon-a.lon)*r*Math.cos((a.lat+b.lat)*r/2),y=(b.lat-a.lat)*r;return Math.hypot(x,y)*6371000}
 let run=null;
 function addPoint(lat,lon,acc){if(!run||acc>25)return;const t=Date.now();run.pts.push({t,lat,lon});
+ const q={lat,lon};if(!run.ref)run.ref=q;else{const m=meters(run.ref,q);if(m>=10){run.dist+=m;run.total+=m;run.ref=q;if(run.total>=(run.splits.length+1)*1000){run.splits.push((t-run.mark)/1000);run.mark=t}}}
  while(run.pts.length&&t-run.pts[0].t>20000)run.pts.shift()}
 function pace(){const p=run.pts;if(p.length<3)return null;const last=p[p.length-1];
  if(Date.now()-last.t>6000)return null;
  let d=0;for(let i=1;i<p.length;i++)d+=meters(p[i-1],p[i]);
  const s=(last.t-p[0].t)/1000;return s>=12&&d>=15?s/d*1000:null}
-function enter(i){const s=run.steps[i];run.i=i;run.start=Date.now();run.warn=Date.now();
- let t=s.name+", "+s.min+" minutos";if(s.fast&&s.slow)t+=". Ritmo entre "+fmt(s.fast)+" y "+fmt(s.slow);say(t)}
+function enter(i){const s=run.steps[i];run.i=i;run.start=Date.now();run.warn=Date.now();run.dist=0;
+ let t=s.name+", "+s.n+(s.km?" kilómetro":" minuto")+(s.n==1?"":"s");if(s.fast&&s.slow)t+=run.bike?". Velocidad entre "+s.a+" y "+s.b+" kilómetros por hora":". Ritmo entre "+fmt(s.fast)+" y "+fmt(s.slow);say(t)}
 function tick(){if(!run)return;const s=run.steps[run.i],el=(Date.now()-run.start)/1000;
- if(run.sim){const a=run.pts.at(-1)||{lat:0,lon:0};addPoint(a.lat+(1000/420)/111195,0,5)}
- if(el>=s.min*60){if(run.i+1<run.steps.length)return enter(run.i+1);say("Entrenamiento completado");return stop()}
- const p=pace();$("pace").textContent=p?fmt(p):"--:--";
- $("info").textContent=s.name+" · quedan "+fmt(s.min*60-el)+(p?"":" · buscando señal o detenido");
+ if(run.sim){const a=run.pts.at(-1)||{lat:0,lon:0};addPoint(a.lat+(1000/(run.bike?180:420))/111195,0,5)}
+ if(s.km?run.dist>=s.n*1000:el>=s.n*60){if(run.i+1<run.steps.length)return enter(run.i+1);say("Entrenamiento completado");return stop()}
+ const p=pace();$("pace").innerHTML=p?(run.bike?(3600/p).toFixed(1)+" <small>km/h</small>":fmt(p)):"--:--";
+ $("info").textContent=s.name+" · quedan "+(s.km?(Math.max(0,s.n*1000-run.dist)/1000).toFixed(2)+" km":fmt(s.n*60-el))+(p?"":" · buscando señal o detenido");
  if(p&&s.fast&&s.slow&&Date.now()-run.warn>=25000){
   if(p>s.slow+5){say("Más rápido");run.warn=Date.now()}else if(p<s.fast-5){say("Más lento");run.warn=Date.now()}}}
 async function lock(){try{await navigator.wakeLock.request("screen")}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(run&&!document.hidden)lock()});
-function stop(){if(!run)return;clearInterval(run.timer);if(run.watch!=null)navigator.geolocation.clearWatch(run.watch);run=null;$("go").textContent="Iniciar";$("info").textContent="Detenido"}
+function summary(){const km=run.total/1000,s=(Date.now()-run.t0)/1000;if(km<0.05)return"";
+ const v=x=>run.bike?(3600/x).toFixed(1)+" km/h":fmt(x)+" /km",name=run.bike?"Velocidad":"Ritmo";
+ return"<h1>Resumen</h1><p>"+km.toFixed(2)+" km en "+fmt(s)+"<br>"+name+" promedio: "+v(s/km)+"</p>"+run.splits.map((x,i)=>"<div>Km "+(i+1)+": "+v(x)+"</div>").join("")}
+function stop(){if(!run)return;$("summary").innerHTML=summary();clearInterval(run.timer);if(run.watch!=null)navigator.geolocation.clearWatch(run.watch);run=null;$("go").textContent="Iniciar";$("info").textContent="Detenido"}
 $("go").onclick=()=>{if(run)return stop();
- const steps=[...document.querySelectorAll(".s")].map(d=>{const [n,m,f,s]=[...d.children].map(i=>i.value);return{name:n,min:parseFloat(m),fast:sec(f),slow:sec(s)}}).filter(s=>s.min>0);
+ const isBike=bike();
+ const steps=[...document.querySelectorAll(".s")].map(d=>{const [n,m,u,a,b]=[...d.children].map(i=>i.value),x=kmh(a),y=kmh(b);
+  return{name:n,n:parseFloat(m.replace(",",".")),km:u=="km",a:x,b:y,fast:isBike?(y&&3600/y):sec(a),slow:isBike?(x&&3600/x):sec(b)}}).filter(s=>s.n>0);
  if(!steps.length)return;const sim=$("sim").checked;
- run={steps,pts:[],sim,watch:null};
+ run={steps,pts:[],sim,watch:null,bike:isBike,dist:0,total:0,splits:[],t0:Date.now(),mark:Date.now()};
+ $("summary").innerHTML="";
  if(!sim)run.watch=navigator.geolocation.watchPosition(g=>addPoint(g.coords.latitude,g.coords.longitude,g.coords.accuracy),
   e=>{stop();$("info").textContent="Sin acceso al GPS: "+e.message},{enableHighAccuracy:true,maximumAge:0});
  lock();$("go").textContent="Detener";run.timer=setInterval(tick,1000);enter(0)};
